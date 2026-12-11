@@ -209,7 +209,17 @@ function gen(type,seed){const r=rng(seed),amp=new Array(N).fill(0),pitch=new Arr
   b.forEach(([s,l,a],k)=>{const base=type==='pet'?.55+r()*.3:type==='space'?.1+r()*.3:type==='song'?[.3,.3,.5,.3,.7,.6,.3,.3,.5,.3,.85,.7,.3,.3,.95][k%15]:.25+r()*.5,sl=type==='pet'?.25:type==='song'?0:(r()-.5)*.45;
     for(let j=0;j<l&&s+j<N;j++){const x=j/l,e=Math.pow(Math.sin(Math.PI*x),type==='space'?1:.8);amp[s+j]=Math.max(amp[s+j],a*e*(.85+.15*r()));pitch[s+j]=clamp(base+sl*x+(r()-.5)*.06,0,1)}});
   return {amp,pitch}}
-function notesOf(f){const o=[];let last=-9;for(let i=1;i<N-1;i++){if(f.amp[i]>.22&&i-last>=2){o.push({t:i/(N-1),lane:clamp(Math.floor(f.pitch[i]*LANES),0,LANES-1),a:f.amp[i]});last=i}}return o.slice(0,64)}
+function notesOf(f){const STEP=4,SL=Math.floor(N/STEP),raw=[];
+  for(let k=1;k<SL-1;k++){let best=0,bi=k*STEP;for(let j=0;j<STEP;j++){const i=k*STEP+j;if(f.amp[i]>best){best=f.amp[i];bi=i}}if(best>.22)raw.push({k,a:best,p:f.pitch[bi]})}
+  const REST=[0,2,3,5,7],out=[];let prev=null;
+  raw.forEach((n,x)=>{let l=clamp(Math.round(n.p*(LANES-1)),0,LANES-1);
+    if(prev!==null&&Math.abs(l-prev)>3)l=prev+Math.sign(l-prev)*3;
+    const nx=raw[x+1],end=!nx||nx.k-n.k>2;
+    if(end)l=REST.reduce((b,v)=>Math.abs(v-l)<Math.abs(b-l)?v:b,REST[0]);
+    const t=n.k*STEP/(N-1);out.push({t,lane:l,a:n.a});
+    if(n.k%4===0&&l>=2)out.push({t,lane:l-2,a:n.a*.5,h:1});
+    prev=l});
+  return out.slice(0,90)}
 const SPINE=[['#573244','#F3E9EE'],['#A6D7D1','#22332F'],['#DEC18D','#3A2C14'],['#EFE8DC','#573244'],['#2B2428','#E9E1DA'],['#FFFFFF','#573244'],['#7E5468','#F6EEF1']];
 const DIMS=[[46,318],[40,272],[52,336],[44,262],[48,298],[40,286],[50,322]];
 function mk(en,ko,kind,date,f,i){return {en,ko,kind,date,notes:notesOf(f),w:DIMS[i%7][0],h:DIMS[i%7][1],c:SPINE[i%SPINE.length]}}
@@ -221,9 +231,13 @@ const no=i=>'No.'+String(i+1).padStart(2,'0');
 
 /* ── 오르골 음색 ── */
 let AC=null;function ac(){if(!AC){try{AC=new (window.AudioContext||window.webkitAudioContext)()}catch(e){AC=null}}if(AC&&AC.state==='suspended')AC.resume();return AC}
-function tone(lane,a,vol=1,when=0){const c=AC;if(!c||c.state!=='running')return;const t=c.currentTime+when,f=FREQ[lane];
-  [[1,1],[2.76,.26],[5.4,.06]].forEach(([m,g])=>{const o=c.createOscillator(),e=c.createGain();o.type='sine';o.frequency.value=f*m;
-    e.gain.setValueAtTime(0,t);e.gain.linearRampToValueAtTime(.18*g*(.55+a*.5)*vol,t+.003);e.gain.exponentialRampToValueAtTime(.0006,t+(m===1?1.8:.45));o.connect(e).connect(c.destination);o.start(t);o.stop(t+1.9)})}
+let BUS=null;function bus(c){if(BUS)return BUS;const comp=c.createDynamicsCompressor();comp.threshold.value=-20;comp.ratio.value=3;comp.connect(c.destination);
+  const dry=c.createGain();dry.gain.value=.9;dry.connect(comp);const cv=c.createConvolver(),L=Math.floor(c.sampleRate*2.4),b=c.createBuffer(2,L,c.sampleRate);
+  for(let ch=0;ch<2;ch++){const d=b.getChannelData(ch);for(let i=0;i<L;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/L,3.2)}cv.buffer=b;
+  const wet=c.createGain();wet.gain.value=.3;cv.connect(wet).connect(comp);const lp=c.createBiquadFilter();lp.type='lowpass';lp.frequency.value=6500;lp.connect(dry);lp.connect(cv);return BUS=lp}
+function tone(lane,a,vol=1,when=0){const c=AC;if(!c||c.state!=='running')return;const t=c.currentTime+when,f=FREQ[lane]*2,out=bus(c),v=.15*(.5+a*.5)*vol;
+  [[1,1,2.8],[1.004,.32,2.3],[2.0,.1,.9],[4.2,.06,.35],[7.8,.025,.12]].forEach(([m,g,d])=>{const o=c.createOscillator(),e=c.createGain();o.type='sine';o.frequency.value=f*m;
+    e.gain.setValueAtTime(0,t);e.gain.linearRampToValueAtTime(v*g,t+.002);e.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(e).connect(out);o.start(t);o.stop(t+d+.05)})}
 addEventListener('pointerdown',()=>ac(),{once:true});
 
 /* ── ① 번호 격자 ── */
